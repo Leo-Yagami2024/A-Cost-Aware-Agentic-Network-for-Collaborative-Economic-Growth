@@ -1,0 +1,97 @@
+You are building GuildForge, a hackathon prototype. README.md is the spec.
+Priorities: working demo > completeness > polish.
+
+Stack: FastAPI + SQLAlchemy + Pydantic, NetworkX, React + TypeScript + Vite,
+google-genai SDK. DB via DATABASE_URL (default sqlite:///./guildforge.db,
+Postgres-compatible, no Postgres-only features).
+
+Hard rules:
+1. ALL Gemini calls go through backend/app/services/gemini_service.py only.
+2. Every Gemini call: JSON mode, max_output_tokens from env, timeout,
+   Pydantic validation, SHA256 prompt cache in DB, token logging.
+3. If GEMINI_API_KEY is missing or the budget is exhausted, return
+   deterministic mock/fallback output. App must never crash without a key.
+4. Deterministic first: graph, scoring, shortage detection, supplier ranking
+   use NO LLM. Gemini only for profiling, reasoning, negotiation, content.
+5. Never hardcode secrets. Read model name from GEMINI_MODEL.
+6. After each phase: run it, fix errors, and give me the exact command to verify.
+7. Follow the repo structure in README.md exactly.
+
+
+
+Create backend/ per README structure. Implement config.py (env), database.py,
+SQLAlchemy models (Entity with type: business/freelancer/influencer/supplier;
+Attribute; Edge with relation type, weight, is_virtual; InventoryItem;
+DemandEvent; LLMCallLog; CacheEntry; ProcurementPool), Pydantic schemas,
+and /health. Write scripts/seed.py: ~25 entities (bakeries, cafes,
+restaurants, fitness coach, meal-prep, physio, 3 influencers, photographers,
+flour/packaging suppliers) in one Pune-like locality with lat/lng, attributes,
+a few real edges, inventory records, and 2 demand events.
+Run seed and show me row counts.
+
+
+Implement services/gemini_service.py and services/cost_controller.py.
+Functions: extract_business_profile (separates confirmed vs inferred),
+evaluate_opportunity, generate_proposal, evaluate_counteroffer,
+generate_campaign_brief. Cost controller: per-event call cap
+(MAX_AGENT_CALLS_PER_EVENT), per-agent budget, cache lookup, fallback.
+Log every call (tokens in/out, latency, cache hit) to LLMCallLog.
+Endpoints: POST /businesses (runs profiling + virtual edges),
+GET /metrics/cost. Include MOCK mode.
+
+
+Implement agents/ and services/negotiation.py, procurement.py.
+Negotiation: bounded rounds (MAX_NEGOTIATION_ROUNDS), constraint validator
+(max spend, min margin, delivery) applied AFTER Gemini output; reject
+invalid proposals and count them as constraint violations.
+Procurement: group businesses with overlapping needs into a ProcurementPool,
+estimate savings with a volume-discount rule. Demand events: deterministic
+shortage detection → supplier ranking by price/availability/distance →
+call Gemini only if top-2 suppliers are within 10% score.
+Endpoints: POST /agents/negotiate, /agents/procure, /events/demand, /campaigns.
+
+Add POST /benchmark that runs the same request two ways:
+(a) LLM-heavy baseline: send full entity list to Gemini, let it pick partners;
+(b) GuildForge hybrid pipeline. Return tokens, API calls, latency,
+Precision@K against a small ground-truth set in data/ground_truth.json,
+and constraint violations. Seed ground truth for 5 businesses.
+
+Create frontend/ with React + TS + Vite. Pages:
+1. Network: interactive graph (react-force-graph-2d), nodes colored by type,
+   dashed lines for virtual edges, click node → side panel.
+2. Onboard: textarea → calls POST /businesses → shows extracted attributes
+   (confirmed vs inferred badges) and top matches with score breakdown bars.
+3. Negotiation: shows proposal/counteroffer rounds as chat timeline.
+4. Events: button "Simulate demand spike" → shortage → supplier ranking → proposal.
+5. Cost dashboard: baseline vs GuildForge bar charts (tokens, calls, latency).
+Use a clean, consistent design. Read API URL from VITE_API_BASE_URL.
+Enable CORS in backend.
+
+
+Replace scripts/seed.py with a deterministic fake-data generator
+(random.seed(42), so the demo is identical every run). Use the Faker library
+(en_IN locale) for names/phones, but hand-write the business names and
+descriptions so they look realistic.
+
+Generate in one Pune locality (e.g. around Kothrud/Baner, lat/lng jitter ~2 km):
+- 30 businesses: 5 bakeries, 5 cafes, 4 restaurants, 3 gyms/fitness coaches,
+  3 meal-prep, 2 physio clinics, 3 florists/event planners, 5 misc retail
+- 6 freelancers (photographers, designers, a marketing freelancer)
+- 5 influencers with follower_count, niche, audience_city_pct
+- 6 suppliers (flour, packaging, dairy, coffee beans, produce, delivery)
+
+Each entity: name, type, category, 2-4 line natural description (so Gemini
+profiling has real text), lat/lng, price_tier, attributes (customer_intents,
+audience tags), monthly_spend, rating.
+
+Edges: ~40 real edges (SUPPLIES, DISTRIBUTES, PROMOTES, REFERS) with weights.
+Deliberately leave 4 businesses with ZERO edges for the cold-start demo.
+
+Inventory: 3-5 items per business with stock, reorder_level, unit_price.
+Demand events: 3 scripted events, one guaranteed to cause a shortage for a
+bakery (flour) with 3+ suppliers at close prices (triggers the Gemini path).
+
+Also write data/ground_truth.json: for 5 chosen businesses, the list of
+ideal partner IDs, so Precision@K works in the benchmark.
+
+Add a --reset flag that drops and reseeds. Print row counts at the end.
